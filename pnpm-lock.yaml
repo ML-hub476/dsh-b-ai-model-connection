@@ -20,6 +20,20 @@ importers:
 
   packages/b-1002-local-models: {}
 
+  packages/b-1003-ai-connection: {}
+
+  packages/b-dsh-local-and-online-model-connection:
+    dependencies:
+      '@ml-hub476/b-1001-local-engine':
+        specifier: file:../b-1001-local-engine
+        version: link:../b-1001-local-engine
+      '@ml-hub476/b-1002-local-models':
+        specifier: file:../b-1002-local-models
+        version: link:../b-1002-local-models
+      '@ml-hub476/b-1003-ai-connection':
+        specifier: file:../b-1003-ai-connection
+        version: link:../b-1003-ai-connection
+
 packages:
 
   '@huggingface/jinja@0.5.10':
