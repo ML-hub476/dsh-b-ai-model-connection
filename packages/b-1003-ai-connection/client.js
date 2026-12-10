@@ -40,7 +40,12 @@ window.__ModuleLoader__.load({
         cancel: 'Cancel',
         failed: 'Sign-in failed',
         cancelled: 'Sign-in was cancelled.',
-        savedFirst: 'Save this provider first, then sign in.',
+        draftHint: 'Signing in also adds this provider to Models.',
+        activated: 'Signed in. This provider is now active.',
+        activateFailed: 'Signed in, but this provider could not be added automatically. Press Apply, then reload the page.',
+        relativeTitle: 'ChatGPT sign-in is on the OpenAI Codex provider',
+        relativeBody: 'This row expects an OpenAI API key. For a ChatGPT Plus/Pro subscription, add the OpenAI Codex provider — that is the row OpenAI’s ChatGPT sign-in belongs to.',
+        relativeSignedIn: 'ChatGPT is already signed in on the OpenAI Codex provider.',
         startFailed: 'Could not start the sign-in.',
       },
       zh: {
@@ -73,7 +78,12 @@ window.__ModuleLoader__.load({
         cancel: '取消',
         failed: '登录失败',
         cancelled: '登录已取消。',
-        savedFirst: '请先保存这个服务商，然后再登录。',
+        draftHint: '登录后会自动把这个服务商加入「模型」页。',
+        activated: '已登录，这个服务商已经启用。',
+        activateFailed: '已登录，但没能自动加入这个服务商。请按「应用」，然后刷新页面。',
+        relativeTitle: 'ChatGPT 登录在 OpenAI Codex 服务商上',
+        relativeBody: '这一行需要 OpenAI 的 API key。如果你用的是 ChatGPT Plus/Pro 订阅，请添加 OpenAI Codex 服务商——ChatGPT 登录属于那一行。',
+        relativeSignedIn: 'ChatGPT 已经在 OpenAI Codex 服务商上登录。',
         startFailed: '无法开始登录。',
       },
     }
@@ -159,17 +169,21 @@ window.__ModuleLoader__.load({
       const { provider, configured, t } = props
       const providerId = typeof provider?.provider === 'string' ? provider.provider : ''
       const [status, setStatus] = useState(undefined)
+      const [relative, setRelative] = useState(null)
       const [account, setAccount] = useState(undefined)
       const [running, setRunning] = useState(false)
       const [notice, setNotice] = useState(null)
       const [prompt, setPrompt] = useState(null)
       const [settled, setSettled] = useState(null)
+      const [activation, setActivation] = useState(undefined)
       const [failure, setFailure] = useState('')
       const [error, setError] = useState('')
       const [answer, setAnswer] = useState('')
       const [copied, setCopied] = useState(false)
       const sinceRef = useRef(0)
       const copyTimer = useRef(undefined)
+      /** A card that had no row when sign-in started needs a reload to show its new row. */
+      const startedAsDraft = useRef(false)
 
       const call = useCallback(async (path, body) => {
         const response = await fetch(`${API}${path}`, {
@@ -198,6 +212,13 @@ window.__ModuleLoader__.load({
           const value = await call('/status')
           const entry = value?.providers?.[providerId] ?? null
           setStatus(entry)
+          const relativeId = value?.relatives?.[providerId]
+          if (typeof relativeId === 'string' && relativeId.length > 0) {
+            const target = value?.providers?.[relativeId]
+            setRelative({ id: relativeId, signedIn: target?.signedIn === true })
+          } else {
+            setRelative(null)
+          }
           if (entry?.active === true) setRunning(true)
         } catch {
           setStatus(null)
@@ -250,8 +271,14 @@ window.__ModuleLoader__.load({
               setPrompt((current) => (current?.promptId === frame.promptId ? null : current))
             } else if (frame?.type === 'settled') {
               setSettled(frame.status === 'authorized' ? 'authorized' : 'cancelled')
+              setActivation(frame.activation)
               setPrompt(null)
               setRunning(false)
+              // The host added the provider while authorizing; this card was a draft,
+              // so the page has to re-read the profile to draw the saved row.
+              if (frame.status === 'authorized' && startedAsDraft.current) {
+                setTimeout(() => window.location.reload(), 1200)
+              }
             } else if (frame?.type === 'failed') {
               setFailure(cleanText(frame.message, 2000) || t('failed'))
               setPrompt(null)
@@ -293,8 +320,10 @@ window.__ModuleLoader__.load({
         setNotice(null)
         setPrompt(null)
         setSettled(null)
+        setActivation(undefined)
         setAnswer('')
         sinceRef.current = 0
+        startedAsDraft.current = configured === false
         try {
           await call('/sign-in', { provider: providerId })
           setRunning(true)
@@ -356,10 +385,37 @@ window.__ModuleLoader__.load({
         }
       }
 
-      if (status === undefined || status === null) return null
+      if (status === undefined) return null
+      if (status === null) {
+        // No sign-in flow of its own. `openai` is the one row whose subscription
+        // login this harness serves elsewhere, so say where instead of staying silent.
+        if (relative === null) return null
+        return h(
+          'section',
+          { className: 'b1003-card', 'aria-label': t('relativeTitle') },
+          h('style', null, STYLES),
+          h(
+            'div',
+            { className: 'b1003-head' },
+            h(
+              'div',
+              null,
+              h('div', { className: 'b1003-title' }, h('span', { className: 'b1003-badge' }, PACKAGE_ID), t('relativeTitle')),
+              h('div', { className: 'b1003-sub' }, t('relativeBody')),
+            ),
+            h(
+              'span',
+              { className: 'b1003-state', role: 'status' },
+              h('span', { className: relative.signedIn ? 'b1003-dot b1003-dot-on' : 'b1003-dot' }),
+              relative.signedIn ? t('signedIn') : t('notSignedIn'),
+            ),
+          ),
+          relative.signedIn ? h('div', { className: 'b1003-quiet' }, t('relativeSignedIn')) : null,
+        )
+      }
 
       const title = cleanText(status.signInLabel, 200) || cleanText(provider?.displayName, 200) || providerId
-      const canSignIn = configured !== false && !running
+      const canSignIn = !running
       const note = (kind, message) =>
         h('div', { className: kind === 'bad' ? 'b1003-note b1003-note-bad' : 'b1003-note', role: 'status' }, message)
 
@@ -483,6 +539,8 @@ window.__ModuleLoader__.load({
         error.length > 0 ? note('bad', error) : null,
         failure.length > 0 ? note('bad', `${t('failed')}: ${failure}`) : null,
         settled === 'cancelled' ? note('', t('cancelled')) : null,
+        settled === 'authorized' && activation?.ok === false ? note('bad', t('activateFailed')) : null,
+        settled === 'authorized' && activation?.added === true ? note('', t('activated')) : null,
         running
           ? h(
               'div',
@@ -521,7 +579,7 @@ window.__ModuleLoader__.load({
             : h(
                 'div',
                 { className: 'b1003-body' },
-                configured === false ? h('div', { className: 'b1003-hint' }, t('savedFirst')) : null,
+                configured === false ? h('div', { className: 'b1003-hint' }, t('draftHint')) : null,
                 h(
                   'div',
                   { className: 'b1003-actions' },

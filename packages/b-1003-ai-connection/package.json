@@ -1,8 +1,8 @@
 {
   "name": "@ml-hub476/b-1003-ai-connection",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": false,
-  "description": "B-1003 AI Connection — sign in to Claude Pro/Max and ChatGPT Plus/Pro from Settings → Models, using each provider's own subscription sign-in instead of copying API keys.",
+  "description": "B-1003 AI Connection 鈥?sign in to Claude Pro/Max and ChatGPT Plus/Pro from Settings 鈫?Models, using each provider's own subscription sign-in instead of copying API keys.",
   "type": "module",
   "main": "./index.js",
   "exports": {

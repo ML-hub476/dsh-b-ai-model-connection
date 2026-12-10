@@ -50,12 +50,24 @@ a green dot.
 - `@deepseek-ai/dsh-llm-pi-ai` mounted (it is part of `dsh-base`), plus the `authorization` and
   `credentials` services and the Models settings page.
 - A Claude Pro/Max or ChatGPT Plus/Pro account entitled to use the provider.
-- The provider row saved in **Settings → Models**. The page only renders cards for saved rows;
-  add `anthropic` or `openai-codex` there first if it is missing.
+- A provider card to sign in from: either a row already saved in **Settings → Models**, or the
+  **Add model provider** draft. A completed sign-in writes the provider into the profile itself,
+  so there is no separate Apply step — the draft card reloads as the saved row.
 
-The plugin does not enable a provider route. If you want the provider selectable in the model
-menu, add it in Models settings (or keep it in the profile's `llm-pi-ai.providers` as this
-repository's desktop profile already does).
+The plugin does not enable a provider route *before* sign-in. Signing in adds the provider row
+(an empty profile, which is what a catalog route needs: endpoint, protocol, and models default
+from the installed pi-ai catalog) and the stored grant authenticates it.
+
+### OpenAI versus OpenAI Codex
+
+OpenAI has two rows, and only one of them carries the ChatGPT subscription sign-in:
+
+| Row | Sign-in | Why |
+|---|---|---|
+| **OpenAI** (`openai`) | API key | pi-ai's "Sign in with ChatGPT" for this provider needs an installation device id (a UUID) supplied by the app, and the Harness keeps no installation id for third-party account sign-in. `@deepseek-ai/dsh-llm-pi-ai` therefore offers no OAuth flow for it. |
+| **OpenAI Codex** (`openai-codex`) | **ChatGPT Plus/Pro** | This is the provider the ChatGPT subscription login belongs to in this Harness. |
+
+The OpenAI card shows that note instead of a sign-in button.
 
 ---
 
@@ -89,11 +101,13 @@ instead.
 ## Use
 
 1. Open **Settings → Models**.
-2. Find the **Anthropic** or **OpenAI Codex** card.
+2. Find the **Anthropic** or **OpenAI Codex** card — or open **Add model provider → Third-party
+   model provider** and pick it there; the sign-in block is on that draft card too.
 3. Press **Sign in** in the **B-1003** block.
 4. Press **Open the sign-in page**. Finish the provider's own login in the browser.
 5. If the provider shows a code, type it into the block (or copy it from the page) and continue.
-6. When the card says **Signed in**, pick a Claude or GPT model in the model menu.
+6. When the card says **Signed in**, the provider is already in the profile: pick a Claude or GPT
+   model in the model menu.
 
 **Sign out** removes the local sign-in. It does not cancel your subscription and does not revoke
 the grant at the provider.
@@ -107,7 +121,9 @@ the grant at the provider.
 | **Signed in as `you@example.com`** | The record names its owner; the chip next to it is the plan. |
 | **The saved sign-in was rejected** | The account could not be read: the token is expired or revoked. **Sign in again** refreshes it. |
 | **Waiting for the provider…** | The flow is running; follow the link or answer the question shown. |
-| **Save this provider first** | The card belongs to a draft provider that has not been saved. Apply the provider form, then sign in. |
+| **Signing in also adds this provider to Models** | The card is the add-provider draft. Signing in here writes the provider into the profile and reloads the page onto its saved row; Apply first is optional. |
+| **Signed in. This provider is now active.** | The sign-in finished and the plugin added the provider. |
+| **Signed in, but this provider could not be added automatically.** | The profile write was refused (read-only profile, or no `llm-pi-ai` entry). Press Apply, then reload. |
 
 ---
 
@@ -115,7 +131,7 @@ the grant at the provider.
 
 ```
 Settings → Models card
-        │  fetch /b-1003/sign-in, /events, /answer, /cancel, /sign-out, /account
+        │  fetch /b-1003/sign-in, /events, /answer, /cancel, /sign-out, /account, /status
         ▼
 B-1003 Host bridge (this package)
         │  ctx.authorization.begin({ method: 'oauth' })
@@ -124,6 +140,10 @@ B-1003 Host bridge (this package)
         │  browser link, device code, paste-code question
         ▼
 Harness credential store: llm-pi-ai/<provider>
+        │  after "authorized": the bridge writes `providers.<id>` into the
+        │  `llm-pi-ai` entry through the config editor, so the route exists
+        ▼
+Settings → Models: the provider's saved row, signed in
 ```
 
 One attempt runs at a time per provider. A second click while one is running reattaches to the
@@ -136,10 +156,10 @@ finishes is cancelled automatically after ten minutes.
 
 | Symptom | Try |
 |---|---|
-| No B-1003 block on a provider card | The provider is not saved, or the installed pi-ai catalog has no OAuth login for it. Save the provider first. |
+| No B-1003 block on a provider card | The installed pi-ai catalog ships no OAuth login for that provider. On the **OpenAI** row the block explains where the ChatGPT login lives (OpenAI Codex); a hand-declared gateway route has no subscription login at all. |
 | The login page opens, but the browser never returns | The browser must be on this Mac for the automatic `127.0.0.1` callback (Claude uses port `53692`, OpenAI Codex uses `1455`). If it is on another machine, paste the code shown in the browser instead. |
 | “Address already in use” or a callback does not arrive | Another program is holding the callback port. Quit the other Claude/Codex CLI session and try again. |
-| Sign-in finishes but requests still fail | Confirm the provider row is saved and enabled in Models; the route is separate from the credential. |
+| Sign-in finishes but requests still fail | Confirm the provider row is saved and enabled in Models; the route is separate from the credential. If the card said it could not add the provider, press Apply and reload. |
 | “This Harness build has no authorization service” | The profile lacks the `authorization` row. Add it to the composition (the desktop app normally ships it). |
 | Signed in, but no email under it | The token could not be read as an account. **Sign in again**; if the line says “may not read the account profile”, the token was minted without the `user:profile` scope and only a fresh subscription sign-in fixes it. |
 

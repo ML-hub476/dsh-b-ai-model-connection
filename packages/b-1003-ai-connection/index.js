@@ -24,6 +24,19 @@ const ROUTE_PREFIX = '/b-1003'
 const RECORD_SCOPE = 'llm-pi-ai'
 const KEY_PREFIX = `${RECORD_SCOPE}/`
 const REQUEST_HEADER = 'x-dsh-b-1003'
+const PI_AI_ENTRY = 'llm-pi-ai'
+const PI_AI_NAME = '@deepseek-ai/dsh-llm-pi-ai'
+
+/**
+ * Providers whose subscription sign-in this install serves on a different row.
+ *
+ * `@deepseek-ai/dsh-llm-pi-ai` deliberately offers no OAuth for `openai`: pi-ai's
+ * "Sign in with ChatGPT" flow for that provider identifies the installation with
+ * a UUID the app has to supply, and the harness keeps no such installation id.
+ * The same ChatGPT subscription is served by `openai-codex`, which is where this
+ * plugin can sign in. The card for `openai` says so instead of hiding the fact.
+ */
+const SUBSCRIPTION_ALIASES = { openai: 'openai-codex' }
 const MAX_BODY_BYTES = 64 * 1024
 const ATTEMPT_TIMEOUT_MS = 10 * 60 * 1000
 const ATTEMPT_KEEP_MS = 60 * 1000
@@ -126,7 +139,7 @@ export function apply(ctx) {
 
   async function status() {
     const auth = ctx.get('authorization')
-    if (auth === undefined) return { providers: {} }
+    if (auth === undefined) return { providers: {}, relatives: {} }
     const routes = activeRouteIds()
     const providers = {}
     for (const entry of auth.list()) {
@@ -145,7 +158,11 @@ export function apply(ctx) {
         routeActive: routes.has(provider),
       }
     }
-    return { providers }
+    const relatives = {}
+    for (const [from, to] of Object.entries(SUBSCRIPTION_ALIASES)) {
+      if (providers[to] !== undefined) relatives[from] = to
+    }
+    return { providers, relatives }
   }
 
   /**
@@ -182,6 +199,49 @@ export function apply(ctx) {
     const value = await readAccount(provider, record.payload)
     accounts.set(provider, { at: Date.now(), value })
     return { provider, signedIn: true, account: value }
+  }
+
+  /**
+   * Add one catalog provider to the profile, so a finished sign-in is usable
+   * without a separate Apply.
+   *
+   * The provider is written as an empty profile: a route the installed catalog
+   * ships defaults every field from that catalog, and the stored sign-in is what
+   * authenticates the route. Writing into the same `llm-pi-ai` entry the Models
+   * page edits is what makes the row appear there — `configured` means "some
+   * layer configures this provider", and the loader config is such a layer.
+   */
+  async function ensureProvider(provider) {
+    // A route already registered means some layer configures it: nothing to add.
+    if (activeRouteIds().has(provider)) return { ok: true, added: false }
+    const editor = ctx.get('configEditor')
+    if (editor === undefined) return { ok: false, reason: 'no-config-editor' }
+    const entry = editor
+      .entries()
+      .find((candidate) => candidate?.options?.id === PI_AI_ENTRY || candidate?.options?.name === PI_AI_NAME)
+    if (entry === undefined) return { ok: false, reason: 'no-pi-ai-route' }
+    let outcome = { ok: true, added: false }
+    await editor.edit(entry, (current, inherited) => {
+      const providers = { ...(inherited?.providers ?? {}), ...(current?.providers ?? {}) }
+      if (providers[provider] !== undefined) return current
+      outcome = { ok: true, added: true }
+      return { ...current, providers: { ...providers, [provider]: {} } }
+    })
+    return outcome
+  }
+
+  /**
+   * The first write can land inside the Loader's own HMR transaction, which
+   * refuses nested ones. Ride that out rather than signing in without a route.
+   */
+  async function scheduleEnsure(provider, attempt = 0) {
+    try {
+      return await ensureProvider(provider)
+    } catch (error) {
+      if (attempt >= 5) return { ok: false, reason: 'write-failed', error: messageOf(error) }
+      await new Promise((resolve) => setTimeout(resolve, 1500))
+      return scheduleEnsure(provider, attempt + 1)
+    }
   }
 
   function push(attempt, frame) {
@@ -264,7 +324,16 @@ export function apply(ctx) {
         },
       })
       attempt.settled = outcome?.status === 'authorized' ? 'authorized' : 'cancelled'
-      push(attempt, { type: 'settled', status: attempt.settled })
+      if (attempt.settled === 'authorized') {
+        // Signing in is the whole setup step: the provider joins the profile here,
+        // so the route exists as soon as the credential does.
+        attempt.activation = await scheduleEnsure(attempt.provider)
+      }
+      push(attempt, {
+        type: 'settled',
+        status: attempt.settled,
+        ...(attempt.activation === undefined ? {} : { activation: attempt.activation }),
+      })
     } catch (error) {
       if (attempt.controller.signal.aborted) {
         attempt.settled = 'cancelled'
